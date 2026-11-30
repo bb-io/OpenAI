@@ -29,6 +29,7 @@ public static class TextChatModelOrdering
     {
         var orderedModels = Sort(models.Where(model => IsRelevantTextModel(model.Id)))
             .Select(model => new { Model = model, Info = new OpenAiModel(model.Id) })
+            .Where(model => model.Info.IsDefaultTextModelCandidate())
             .ToList();
 
         return orderedModels.FirstOrDefault(model => model.Info.IsGenericGptAlias())?.Model.Id

@@ -7,6 +7,12 @@ public sealed class OpenAiModel(string? modelId)
 {
     private static readonly Regex SnapshotSuffixRegex = new(@"-\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled);
     private static readonly Regex OModelRegex = new(@"^o\d", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex GeneralOModelRegex = new(
+        @"^o\d+(?:-(?:mini|pro))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex GeneralGptModelRegex = new(
+        @"^gpt-\d+(?:\.\d+)?o?(?:-(?:astra|sol|terra|luna|mini|nano|pro))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly string[] ExcludedTextModelTokens =
     [
         "audio",
@@ -15,6 +21,7 @@ public sealed class OpenAiModel(string? modelId)
         "embedding",
         "image",
         "instruct",
+        "live",
         "moderation",
         "realtime",
         "search",
@@ -54,7 +61,7 @@ public sealed class OpenAiModel(string? modelId)
     }
 
     public bool IsGenericGptAlias()
-        => NormalizedId.StartsWith("gpt-") &&
+        => IsGeneralGptModel() &&
            !IsSnapshot() &&
            !NormalizedId.Contains("-mini") &&
            !NormalizedId.Contains("-nano") &&
@@ -66,20 +73,23 @@ public sealed class OpenAiModel(string? modelId)
             return false;
 
         var familyKey = GetFamilyKey();
-        return familyKey.StartsWith("gpt-") &&
+        return GeneralGptModelRegex.IsMatch(familyKey) &&
                !familyKey.Contains("-mini") &&
                !familyKey.Contains("-nano") &&
                !familyKey.Contains("-pro");
     }
 
     public bool IsGptProModel()
-        => NormalizedId.StartsWith("gpt-") && NormalizedId.Contains("-pro");
+        => IsGeneralGptModel() && NormalizedId.Contains("-pro");
 
     public bool IsGptMiniOrNanoModel()
-        => NormalizedId.StartsWith("gpt-") &&
+        => IsGeneralGptModel() &&
            (NormalizedId.Contains("-mini") || NormalizedId.Contains("-nano"));
 
     public bool IsOModel() => OModelRegex.IsMatch(NormalizedId);
+
+    public bool IsDefaultTextModelCandidate()
+        => IsGeneralGptModel() || GeneralOModelRegex.IsMatch(GetFamilyKey());
 
     public bool SupportsReasoningEffort()
         => NormalizedId.StartsWith("gpt-5") || IsOModel();
@@ -101,4 +111,6 @@ public sealed class OpenAiModel(string? modelId)
 
         return true;
     }
+
+    private bool IsGeneralGptModel() => GeneralGptModelRegex.IsMatch(GetFamilyKey());
 }
