@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Apps.OpenAI.Actions.Base;
 using Apps.OpenAI.Api.Requests;
 using Apps.OpenAI.Constants;
+using Apps.OpenAI.DataSourceHandlers.ModelDataSourceHandlers;
 using Apps.OpenAI.Dtos;
 using Apps.OpenAI.Models.Identifiers;
 using Apps.OpenAI.Models.Requests.Chat;
@@ -34,39 +35,9 @@ public class ImageActions(InvocationContext invocationContext, IFileManagementCl
     {
         ThrowForAzure("image");
 
-        var model = modelIdentifier.ModelId ?? "dall-e-3";
+        var model = await UniversalClient.ResolveImageGenerationModelAsync(modelIdentifier.ModelId);
         var request = new OpenAIRequest("/images/generations", Method.Post);
-
-        if (model == "dall-e-3")
-        {
-            request.AddJsonBody(new
-            {
-                model,
-                prompt = input.Prompt,
-                response_format = "b64_json",
-                size = input.Size ?? "1024x1024",
-                quality = input.Quality ?? "standard",
-                style = input.Style ?? "vivid"
-            });
-        }
-        else if (model == "gpt-image-1" || model == "chatgpt-image-latest")
-        {
-            request.AddJsonBody(new
-            {
-                model,
-                prompt = input.Prompt,
-                size = input.Size ?? "1024x1024"
-            });
-        }
-        else
-        {
-            request.AddJsonBody(new
-            {
-                model,
-                prompt = input.Prompt,
-                size = input.Size ?? "1024x1024"
-            });
-        }
+        request.AddJsonBody(BuildImageGenerationBody(model, input));
 
         var response = await UniversalClient.ExecuteWithErrorHandling<DataDto<ImageDataDto>>(request);
         var bytes = Convert.FromBase64String(response.Data.First().Base64);
@@ -81,6 +52,50 @@ public class ImageActions(InvocationContext invocationContext, IFileManagementCl
 
         return new() { Image = file, Usage = response.Usage };
     }
+
+    internal static Dictionary<string, object> BuildImageGenerationBody(string model, ImageRequest input)
+    {
+        var normalizedModel = model.Trim().ToLowerInvariant();
+        if (normalizedModel.StartsWith("dall-e-", StringComparison.Ordinal))
+        {
+            throw new PluginMisconfigurationException(
+                $"Image model '{model}' has been retired. Please select a supported GPT Image model.");
+        }
+
+        if (!ImageGenerationModelDataSourceHandler.IsImageGenerationModel(normalizedModel))
+        {
+            throw new PluginMisconfigurationException(
+                $"Model '{model}' does not support image generation. Please select a GPT Image model.");
+        }
+
+        return new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["prompt"] = input.Prompt,
+            ["size"] = NormalizeImageSize(input.Size),
+            ["quality"] = NormalizeImageQuality(input.Quality),
+            ["output_format"] = "png"
+        };
+    }
+
+    private static string NormalizeImageQuality(string? quality) => quality?.Trim().ToLowerInvariant() switch
+    {
+        null or "" => "auto",
+        "standard" => "medium",
+        "hd" => "high",
+        "auto" or "low" or "medium" or "high" => quality.Trim().ToLowerInvariant(),
+        _ => throw new PluginMisconfigurationException(
+            $"Unsupported image quality '{quality}'. Select Auto, Low, Medium, or High.")
+    };
+
+    private static string NormalizeImageSize(string? size) => size?.Trim().ToLowerInvariant() switch
+    {
+        null or "" => "auto",
+        "256x256" or "512x512" => "1024x1024",
+        "1792x1024" => "1536x1024",
+        "1024x1792" => "1024x1536",
+        _ => size.Trim().ToLowerInvariant()
+    };
 
     [Action("Get localizable content from image", Description = "Extracts localizable text content from an image.")]
     public async Task<ChatResponse> GetLocalizableContentFromImage(

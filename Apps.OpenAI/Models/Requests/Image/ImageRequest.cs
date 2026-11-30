@@ -15,11 +15,11 @@ public class ImageRequest
     [StaticDataSource(typeof(ImageSizeDataSourceHandler))]
     public string? Size { get; set; }
 
-    [Display("Quality (only for dall-e-3)")]
+    [Display("Quality", Description = "Rendering quality supported by all current GPT Image models.")]
     [StaticDataSource(typeof(QualityDataSourceHandler))]
     public string? Quality { get; set; }
     
-    [Display("Style (only for dall-e-3)")]
+    [Display("Style (legacy)", Description = "Legacy DALL-E setting. Ignored by GPT Image models.")]
     [StaticDataSource(typeof(StyleDataSourceHandler))]
     public string? Style { get; set; }
 }

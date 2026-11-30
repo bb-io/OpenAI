@@ -177,6 +177,35 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
         };
     }
 
+    public async Task<string> ResolveImageGenerationModelAsync(string? inputModel)
+    {
+        if (!string.IsNullOrWhiteSpace(inputModel))
+        {
+            return inputModel;
+        }
+
+        var request = new OpenAIRequest("/models", Method.Get);
+        var models = await ExecuteWithErrorHandling<ModelsList>(request);
+        var selectedModel = SelectDefaultImageModel(models.Data);
+
+        if (string.IsNullOrWhiteSpace(selectedModel))
+        {
+            throw new PluginMisconfigurationException(
+                "Couldn't find a compatible image generation model. Please specify a model in the 'Model ID' input.");
+        }
+
+        return selectedModel;
+    }
+
+    internal static string? SelectDefaultImageModel(IEnumerable<ModelDto> models)
+    {
+        var candidates = models
+            .Where(model => ImageGenerationModelDataSourceHandler.IsImageGenerationModel(model.Id))
+            .ToList();
+
+        return candidates.OrderByDescending(model => model.Created).FirstOrDefault()?.Id;
+    }
+
     private async Task<string> ResolveLatestGeneralTextModelAsync()
     {
         var request = new OpenAIRequest("/models", Method.Get);
