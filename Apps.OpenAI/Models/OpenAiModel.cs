@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -90,6 +91,57 @@ public sealed class OpenAiModel(string? modelId)
 
     public bool IsDefaultTextModelCandidate()
         => IsGeneralGptModel() || GeneralOModelRegex.IsMatch(GetFamilyKey());
+
+    public bool SupportsStructuredOutput()
+    {
+        if (!IsSpecified)
+        {
+            return false;
+        }
+
+        var family = GetFamilyKey();
+
+        if (GeneralOModelRegex.IsMatch(family))
+        {
+            return true;
+        }
+
+        if (!IsGeneralGptModel())
+        {
+            return false;
+        }
+
+        var majorVersionMatch = Regex.Match(family, @"^gpt-(\d+)", RegexOptions.IgnoreCase);
+        if (majorVersionMatch.Success &&
+            int.TryParse(majorVersionMatch.Groups[1].Value, out var majorVersion) &&
+            majorVersion >= 5)
+        {
+            return true;
+        }
+
+        if (family.StartsWith("gpt-4.1", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (family == "gpt-4o-mini")
+        {
+            return true;
+        }
+
+        if (family != "gpt-4o")
+        {
+            return false;
+        }
+
+        if (!IsSnapshot())
+        {
+            return true;
+        }
+
+        var snapshot = NormalizedId[^10..];
+        return string.CompareOrdinal(snapshot, "2024-08-06") >= 0;
+    }
 
     public bool SupportsReasoningEffort()
         => NormalizedId.StartsWith("gpt-5") || IsOModel();

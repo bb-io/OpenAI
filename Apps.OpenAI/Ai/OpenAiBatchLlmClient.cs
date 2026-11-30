@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Apps.OpenAI.Api;
+using Apps.OpenAI.Constants;
 using Apps.OpenAI.Dtos;
 using Apps.OpenAI.Models.Responses.Batch;
 using Blackbird.Ai.Llm.Abstract;
@@ -23,7 +24,10 @@ public sealed class OpenAiBatchLlmClient(OpenAiUniversalClient client, string? m
     private readonly object _gate = new();
     private string? _modelUsed;
 
-    public LlmCapabilities Capabilities { get; } = OpenAiLlmClient.CapabilitiesFor(model, settings.MaxOutputTokens);
+    public LlmCapabilities Capabilities { get; } = OpenAiLlmClient.CapabilitiesFor(
+        model,
+        settings.MaxOutputTokens,
+        client.ConnectionType is ConnectionTypes.OpenAi or ConnectionTypes.OpenAiUs);
 
     public string? ModelUsed
     {

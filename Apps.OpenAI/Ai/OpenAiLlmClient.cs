@@ -23,7 +23,10 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
     private readonly object _gate = new();
     private string? _modelUsed;
 
-    public LlmCapabilities Capabilities { get; } = CapabilitiesFor(model, settings.MaxOutputTokens);
+    public LlmCapabilities Capabilities { get; } = CapabilitiesFor(
+        model,
+        settings.MaxOutputTokens,
+        client.ConnectionType is ConnectionTypes.OpenAi or ConnectionTypes.OpenAiUs);
 
     public string? ModelUsed
     {
@@ -84,7 +87,8 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             body["reasoning"] = new Dictionary<string, object> { ["effort"] = settings.ReasoningEffort };
         }
 
-        if (request.ResponseSchema is { } schema)
+        if (request.ResponseSchema is { } schema &&
+            OpenAiModelCapabilities.For(resolvedModel).SupportsStructuredOutput)
         {
             body["text"] = new Dictionary<string, object>
             {
@@ -119,38 +123,20 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
         }
     }
 
-    internal static LlmCapabilities CapabilitiesFor(string? model, int? requestedMaxOutputTokens)
+    internal static LlmCapabilities CapabilitiesFor(
+        string? model,
+        int? requestedMaxOutputTokens,
+        bool unspecifiedModelSupportsStructuredOutput = false)
     {
-        var (contextTokens, maxOutputTokens) = LimitsFor(new OpenAiModel(model));
+        var capabilities = OpenAiModelCapabilities.For(model);
+        var supportsStructuredOutput = capabilities.SupportsStructuredOutput ||
+                                       (string.IsNullOrWhiteSpace(model) && unspecifiedModelSupportsStructuredOutput);
 
         return new LlmCapabilities(
-            SupportsStructuredOutput: true,
-            ContextTokens: contextTokens,
+            SupportsStructuredOutput: supportsStructuredOutput,
+            ContextTokens: capabilities.ContextTokens,
             MaxOutputTokens: requestedMaxOutputTokens is > 0
-                ? Math.Min(requestedMaxOutputTokens.Value, maxOutputTokens)
-                : maxOutputTokens);
-    }
-
-    // Unknown names, such as Azure deployment names, fall through to the conservative default.
-    private static (int ContextTokens, int MaxOutputTokens) LimitsFor(OpenAiModel model)
-    {
-        var id = model.NormalizedId;
-
-        if (id.StartsWith("gpt-5"))
-        {
-            return (400_000, 128_000);
-        }
-
-        if (id.StartsWith("gpt-4.1"))
-        {
-            return (1_047_576, 32_768);
-        }
-
-        if (model.IsOModel())
-        {
-            return (200_000, 100_000);
-        }
-
-        return (128_000, 16_384);
+                ? Math.Min(requestedMaxOutputTokens.Value, capabilities.MaxOutputTokens)
+                : capabilities.MaxOutputTokens);
     }
 }

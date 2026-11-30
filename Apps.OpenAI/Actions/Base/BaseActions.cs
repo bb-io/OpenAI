@@ -184,6 +184,12 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
 
         if (responseFormat != null)
         {
+            if (!OpenAiModelCapabilities.For(resolvedModel).SupportsStructuredOutput)
+            {
+                throw new PluginMisconfigurationException(
+                    $"Model '{resolvedModel}' does not support Structured Outputs. Please select a compatible text model.");
+            }
+
             body["text"] = new Dictionary<string, object>
             {
                 ["format"] = responseFormat
