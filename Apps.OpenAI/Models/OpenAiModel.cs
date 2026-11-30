@@ -143,26 +143,5 @@ public sealed class OpenAiModel(string? modelId)
         return string.CompareOrdinal(snapshot, "2024-08-06") >= 0;
     }
 
-    public bool SupportsReasoningEffort()
-        => NormalizedId.StartsWith("gpt-5") || IsOModel();
-
-    public bool SupportsTopP(string? reasoningEffort)
-    {
-        if (!IsSpecified)
-            return true;
-
-        var normalizedReasoningEffort = reasoningEffort?.Trim().ToLowerInvariant();
-
-        if (NormalizedId.StartsWith("gpt-5"))
-        {
-            if (NormalizedId.StartsWith("gpt-5.1") || NormalizedId.StartsWith("gpt-5.2"))
-                return normalizedReasoningEffort == "none";
-
-            return false;
-        }
-
-        return true;
-    }
-
     private bool IsGeneralGptModel() => GeneralGptModelRegex.IsMatch(GetFamilyKey());
 }

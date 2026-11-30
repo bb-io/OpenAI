@@ -65,7 +65,13 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             }
         };
 
-        var openAiModel = new OpenAiModel(resolvedModel);
+        var capabilities = OpenAiModelCapabilities.For(resolvedModel);
+        capabilities.ValidateRequestOptions(
+            resolvedModel,
+            settings.ReasoningEffort,
+            settings.MaxOutputTokens,
+            settings.Temperature,
+            settings.TopP);
 
         if (settings.MaxOutputTokens is { } maxOutputTokens)
         {
@@ -77,12 +83,12 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             body["temperature"] = temperature;
         }
 
-        if (settings.TopP is { } topP && openAiModel.SupportsTopP(settings.ReasoningEffort))
+        if (settings.TopP is { } topP)
         {
             body["top_p"] = topP;
         }
 
-        if (openAiModel.SupportsReasoningEffort() && !string.IsNullOrWhiteSpace(settings.ReasoningEffort))
+        if (capabilities.SupportsReasoning && !string.IsNullOrWhiteSpace(settings.ReasoningEffort))
         {
             body["reasoning"] = new Dictionary<string, object> { ["effort"] = settings.ReasoningEffort };
         }
