@@ -41,14 +41,16 @@ public class DataSourceHandlerTests : TestBaseWithContext
         Assert.AreNotEqual(0, data.Count());
     }
 
-    [TestMethod, ContextDataSource]
-    public async Task GetDataAsync_ForAudioTranscriptionModels_ReturnsNonEmptyCollection(InvocationContext context)
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task GetDataAsync_ForAudioTranscriptionModels_ListsBatchModelsWithRecommendedFirst(InvocationContext context)
     {
-        var handler = new AudioTranscriptionDataSourceHandler();
-        var data = handler.GetData();
+        var handler = new AudioTranscriptionDataSourceHandler(context);
+        var data = (await handler.GetDataAsync(new DataSourceContext(), CancellationToken.None)).ToList();
 
         PrintDataHandlerResult(data);
-        Assert.AreNotEqual(0, data.Count());
+        Assert.AreNotEqual(0, data.Count);
+        Assert.AreEqual("gpt-transcribe", data[0].Value);
+        Assert.IsFalse(data.Any(x => x.Value.Contains("live") || x.Value.Contains("realtime")));
     }
 
     [TestMethod, ContextDataSource]

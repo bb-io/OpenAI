@@ -13,6 +13,10 @@ public class TranscriptionResponse
     
     [Display("Segments")]
     public List<SegmentResponse> Segments { get; set; }
+
+    [Display("Detected languages", Description = "ISO 639-1 codes of the languages detected in the audio. " +
+                                                 "Only returned by models that detect languages, such as 'gpt-transcribe'.")]
+    public List<string> DetectedLanguages { get; set; } = [];
 }
 
 public class WordResponse(WordDto dto)

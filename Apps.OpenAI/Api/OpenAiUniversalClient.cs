@@ -196,6 +196,32 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
         };
     }
 
+    // Azure transcribes with the connection's deployment, so its name is what describes the model.
+    // An embedded connection's model is a text model, so it is never used as a transcription fallback.
+    public async Task<string> ResolveTranscriptionModelAsync(string? inputModel)
+    {
+        if (ConnectionType == ConnectionTypes.AzureOpenAi)
+        {
+            return GetModel();
+        }
+
+        if (!string.IsNullOrWhiteSpace(inputModel))
+        {
+            return inputModel;
+        }
+
+        var models = await ExecuteWithErrorHandling<ModelsList>(new OpenAIRequest("/models", Method.Get));
+        var selectedModel = TranscriptionModelOrdering.SelectDefaultModel(models.Data);
+
+        if (string.IsNullOrWhiteSpace(selectedModel))
+        {
+            throw new PluginMisconfigurationException(
+                "Couldn't find a compatible transcription model. Please specify a model in the 'Model' input.");
+        }
+
+        return selectedModel;
+    }
+
     public async Task<string> ResolveImageGenerationModelAsync(string? inputModel)
     {
         if (!string.IsNullOrWhiteSpace(inputModel))
