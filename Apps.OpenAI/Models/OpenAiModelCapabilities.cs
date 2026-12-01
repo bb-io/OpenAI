@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Apps.OpenAI.Constants;
 using Blackbird.Applications.Sdk.Common.Exceptions;
 
 namespace Apps.OpenAI.Models;
@@ -12,7 +13,8 @@ public sealed record OpenAiModelCapabilities(
     int ContextTokens,
     int MaxOutputTokens,
     IReadOnlySet<string> SupportedReasoningEfforts,
-    string? DefaultReasoningEffort)
+    string? DefaultReasoningEffort,
+    bool IsKnownModel)
 {
     private const int ConservativeContextTokens = 128_000;
     private const int ConservativeMaxOutputTokens = 16_384;
@@ -37,11 +39,25 @@ public sealed record OpenAiModelCapabilities(
         var (reasoningEfforts, defaultReasoningEffort) = ReasoningFor(model);
 
         return new(
-            SupportsStructuredOutput: SupportsStructuredOutput(model),
+            SupportsStructuredOutput: StructuredOutputSupportFor(model),
             ContextTokens: contextTokens,
             MaxOutputTokens: maxOutputTokens,
             SupportedReasoningEfforts: reasoningEfforts,
-            DefaultReasoningEffort: defaultReasoningEffort);
+            DefaultReasoningEffort: defaultReasoningEffort,
+            IsKnownModel: model.IsDefaultTextModelCandidate());
+    }
+
+    // On Azure the model ID is a deployment name chosen by the customer, so an unrecognized name
+    // says nothing about the model behind it. Structured Outputs are then left to the API to accept
+    // or reject, as before capabilities were introduced. Reasoning is still inferred from the name,
+    // because the reasoning effort input defaults to "medium" and would break non-reasoning deployments.
+    public static OpenAiModelCapabilities For(string? modelId, string? connectionType)
+    {
+        var capabilities = For(modelId);
+
+        return connectionType == ConnectionTypes.AzureOpenAi && !capabilities.IsKnownModel
+            ? capabilities with { SupportsStructuredOutput = true }
+            : capabilities;
     }
 
     public void ValidateRequestOptions(
@@ -83,7 +99,8 @@ public sealed record OpenAiModelCapabilities(
         if (maxOutputTokens is <= 0)
             throw new PluginMisconfigurationException("Maximum tokens must be greater than zero.");
 
-        if (maxOutputTokens > MaxOutputTokens)
+        // The limit of an unrecognized model is only a conservative guess, so it is not enforced.
+        if (IsKnownModel && maxOutputTokens > MaxOutputTokens)
         {
             throw new PluginMisconfigurationException(
                 $"Maximum tokens for model '{modelId}' cannot exceed {MaxOutputTokens}.");
@@ -160,7 +177,7 @@ public sealed record OpenAiModelCapabilities(
         return (ConservativeContextTokens, ConservativeMaxOutputTokens);
     }
 
-    private static bool SupportsStructuredOutput(OpenAiModel model)
+    private static bool StructuredOutputSupportFor(OpenAiModel model)
     {
         var family = model.GetFamilyKey();
         if (family is "gpt-5.2-pro" or "gpt-5.4-pro")

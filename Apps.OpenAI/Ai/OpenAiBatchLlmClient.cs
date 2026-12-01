@@ -25,9 +25,9 @@ public sealed class OpenAiBatchLlmClient(OpenAiUniversalClient client, string? m
     private string? _modelUsed;
 
     public LlmCapabilities Capabilities { get; } = OpenAiLlmClient.CapabilitiesFor(
-        model,
+        client.GetConfiguredTextModel(model),
         settings.MaxOutputTokens,
-        client.ConnectionType is ConnectionTypes.OpenAi or ConnectionTypes.OpenAiUs);
+        client.ConnectionType);
 
     public string? ModelUsed
     {
@@ -49,7 +49,7 @@ public sealed class OpenAiBatchLlmClient(OpenAiUniversalClient client, string? m
             custom_id = request.CustomId,
             method = "POST",
             url = "/v1/responses",
-            body = OpenAiLlmClient.Body(request.Request, resolvedModel, settings)
+            body = OpenAiLlmClient.Body(request.Request, resolvedModel, settings, client.ConnectionType)
         }));
 
         return ToJob(batch);

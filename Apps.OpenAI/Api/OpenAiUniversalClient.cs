@@ -2,6 +2,7 @@ using Apps.OpenAI.Api.Requests;
 using Apps.OpenAI.Constants;
 using Apps.OpenAI.DataSourceHandlers.ModelDataSourceHandlers;
 using Apps.OpenAI.Dtos;
+using Apps.OpenAI.Models;
 using Apps.OpenAI.Models.Responses.Batch;
 using Apps.OpenAI.Utils;
 using Blackbird.Applications.Sdk.Common.Authentication;
@@ -158,6 +159,24 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
             _ => throw new PluginApplicationException($"Unsupported connection type: {ConnectionType}")
         };
     }
+
+    // The model a text request will use, when it is known without calling the API: the Azure
+    // deployment, or the input model falling back to the one set on an embedded connection.
+    // Null means the default model is picked from the account's models at request time.
+    public string? GetConfiguredTextModel(string? inputModel)
+    {
+        var connectionModel = credentials.FirstOrDefault(x => x.KeyName == CredNames.Model)?.Value;
+
+        return ConnectionType switch
+        {
+            ConnectionTypes.AzureOpenAi => connectionModel,
+            ConnectionTypes.OpenAiEmbedded => string.IsNullOrWhiteSpace(inputModel) ? connectionModel : inputModel,
+            _ => string.IsNullOrWhiteSpace(inputModel) ? null : inputModel
+        };
+    }
+
+    public OpenAiModelCapabilities GetModelCapabilities(string? model)
+        => OpenAiModelCapabilities.For(model, ConnectionType);
 
     public async Task<string> ResolveTextChatModelAsync(string? inputModel)
     {

@@ -24,9 +24,9 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
     private string? _modelUsed;
 
     public LlmCapabilities Capabilities { get; } = CapabilitiesFor(
-        model,
+        client.GetConfiguredTextModel(model),
         settings.MaxOutputTokens,
-        client.ConnectionType is ConnectionTypes.OpenAi or ConnectionTypes.OpenAiUs);
+        client.ConnectionType);
 
     public string? ModelUsed
     {
@@ -44,7 +44,7 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
         cancellationToken.ThrowIfCancellationRequested();
 
         var resolvedModel = await _resolvedModel.Value;
-        var completion = await client.ExecuteApiRequestAsync(Body(request, resolvedModel, settings));
+        var completion = await client.ExecuteApiRequestAsync(Body(request, resolvedModel, settings, client.ConnectionType));
 
         RecordModelUsed(string.IsNullOrWhiteSpace(completion.Usage.ModelUsed) ? resolvedModel : completion.Usage.ModelUsed);
 
@@ -52,7 +52,11 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
     }
 
     // Shared with OpenAiBatchLlmClient, so a batch line carries exactly the body a direct call sends.
-    internal static Dictionary<string, object> Body(LlmRequest request, string resolvedModel, OpenAiLlmSettings settings)
+    internal static Dictionary<string, object> Body(
+        LlmRequest request,
+        string resolvedModel,
+        OpenAiLlmSettings settings,
+        string connectionType)
     {
         var body = new Dictionary<string, object>
         {
@@ -65,7 +69,7 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             }
         };
 
-        var capabilities = OpenAiModelCapabilities.For(resolvedModel);
+        var capabilities = OpenAiModelCapabilities.For(resolvedModel, connectionType);
         capabilities.ValidateRequestOptions(
             resolvedModel,
             settings.ReasoningEffort,
@@ -93,8 +97,7 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             body["reasoning"] = new Dictionary<string, object> { ["effort"] = settings.ReasoningEffort };
         }
 
-        if (request.ResponseSchema is { } schema &&
-            OpenAiModelCapabilities.For(resolvedModel).SupportsStructuredOutput)
+        if (request.ResponseSchema is { } schema && capabilities.SupportsStructuredOutput)
         {
             body["text"] = new Dictionary<string, object>
             {
@@ -129,14 +132,16 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
         }
     }
 
+    // configuredModel comes from OpenAiUniversalClient.GetConfiguredTextModel. When it is empty the
+    // default model is picked at request time, and only models with Structured Outputs qualify.
     internal static LlmCapabilities CapabilitiesFor(
-        string? model,
+        string? configuredModel,
         int? requestedMaxOutputTokens,
-        bool unspecifiedModelSupportsStructuredOutput = false)
+        string connectionType)
     {
-        var capabilities = OpenAiModelCapabilities.For(model);
+        var capabilities = OpenAiModelCapabilities.For(configuredModel, connectionType);
         var supportsStructuredOutput = capabilities.SupportsStructuredOutput ||
-                                       (string.IsNullOrWhiteSpace(model) && unspecifiedModelSupportsStructuredOutput);
+                                       string.IsNullOrWhiteSpace(configuredModel);
 
         return new LlmCapabilities(
             SupportsStructuredOutput: supportsStructuredOutput,

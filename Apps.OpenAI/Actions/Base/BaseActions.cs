@@ -154,7 +154,7 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
         object responseFormat = null)
     {
         var resolvedModel = await ResolveTextChatModelAsync(model);
-        var capabilities = OpenAiModelCapabilities.For(resolvedModel);
+        var capabilities = UniversalClient.GetModelCapabilities(resolvedModel);
         capabilities.ValidateRequestOptions(
             resolvedModel,
             input?.ReasoningEffort,
@@ -190,7 +190,7 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
 
         if (responseFormat != null)
         {
-            if (!OpenAiModelCapabilities.For(resolvedModel).SupportsStructuredOutput)
+            if (!capabilities.SupportsStructuredOutput)
             {
                 throw new PluginMisconfigurationException(
                     $"Model '{resolvedModel}' does not support Structured Outputs. Please select a compatible text model.");

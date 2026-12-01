@@ -144,7 +144,7 @@ public class ReportingActions(InvocationContext invocationContext, IFileManageme
     public async Task<BackgroundProcessingResponse> CreateMqmReportInBackground([ActionParameter] CreateMqmReportInBackgroundRequest request)
     {
         var effectiveModel = await ResolveTextChatModelAsync(request.ModelId);
-        if (!OpenAiModelCapabilities.For(effectiveModel).SupportsStructuredOutput)
+        if (!UniversalClient.GetModelCapabilities(effectiveModel).SupportsStructuredOutput)
         {
             throw new PluginMisconfigurationException(
                 $"Model '{effectiveModel}' does not support Structured Outputs. Please select a compatible text model.");
