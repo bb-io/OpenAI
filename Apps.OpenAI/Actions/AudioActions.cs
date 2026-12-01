@@ -26,7 +26,8 @@ namespace Apps.OpenAI.Actions;
 public class AudioActions(InvocationContext invocationContext, IFileManagementClient fileManagementClient)
     : BaseActions(invocationContext, fileManagementClient)
 {
-    [Action("Create English translation", Description = "Translates speech from an audio or video file into English text.")]
+    [Action("Create English translation (deprecated)", Description = "Translates speech from an audio or video file into English text. " +
+        "OpenAI shuts down this endpoint on February 26, 2027. Use 'Create transcription' and then 'Translate text' instead, which also supports languages other than English.")]
     public async Task<TranslationResponse> CreateTranslation([ActionParameter] TranslationRequest input)
     {
         var request = new OpenAIRequest("/audio/translations", Method.Post);
