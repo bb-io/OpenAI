@@ -154,24 +154,33 @@ public class AudioActions(InvocationContext invocationContext, IFileManagementCl
         [ActionParameter] SpeechCreationModelIdentifier modelIdentifier,
         [ActionParameter] CreateSpeechRequest input)
     {
-        var model = UniversalClient.GetModel(modelIdentifier.ModelId ?? "tts-1-hd");
+        var model = await UniversalClient.ResolveSpeechModelAsync(modelIdentifier.ModelId);
+        var voice = string.IsNullOrWhiteSpace(input.Voice) ? "alloy" : input.Voice.Trim();
         var responseFormat = input.ResponseFormat ?? "mp3";
+        SpeechModelCapabilities.For(model).ValidateRequest(model, voice, input.Instructions);
+
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["input"] = input.InputText,
+            ["voice"] = voice,
+            ["response_format"] = responseFormat,
+            ["speed"] = input.Speed ?? 1.0f
+        };
+
+        if (!string.IsNullOrWhiteSpace(input.Instructions))
+        {
+            body["instructions"] = input.Instructions;
+        }
 
         var request = new OpenAIRequest("/audio/speech", Method.Post);
-        request.AddJsonBody(new
-        {
-            model,
-            input = input.InputText,
-            voice = input.Voice ?? "alloy",
-            response_format = responseFormat,
-            speed = input.Speed ?? 1.0f
-        });
+        request.AddJsonBody(body);
 
         var response = await UniversalClient.ExecuteWithErrorHandling(request);
 
         using var stream = new MemoryStream(response.RawBytes);
-        var file = await FileManagementClient.UploadAsync(stream, response.ContentType,
-            $"{input.OutputAudioName ?? input.Voice}.{responseFormat}");
+        var fileName = string.IsNullOrWhiteSpace(input.OutputAudioName) ? voice : input.OutputAudioName;
+        var file = await FileManagementClient.UploadAsync(stream, response.ContentType, $"{fileName}.{responseFormat}");
 
         return new(file);
     }

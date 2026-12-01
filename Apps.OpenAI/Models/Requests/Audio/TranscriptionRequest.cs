@@ -10,7 +10,7 @@ public class TranscriptionRequest
 {
     public FileReference File { get; set; }
 
-    [Display("Language (ISO 639-1)")]
+    [Display("Audio language", Description = "Language spoken in the audio. Setting it improves accuracy and speed.")]
     [StaticDataSource(typeof(IsoLanguageDataSourceHandler))]
     public string? Language { get; set; }
 

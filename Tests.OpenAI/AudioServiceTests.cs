@@ -210,4 +210,41 @@ public class AudioServiceTests : TestBaseWithContext
         // Assert
         Assert.IsNotNull(data);
     }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateSpeech_OpenAi_WithoutModel_UsesRecommendedModelWithInstructions(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var request = new CreateSpeechRequest
+        {
+            InputText = "Welcome to Blackbird.",
+            Voice = "marin",
+            Instructions = "Speak warmly and slowly.",
+            ResponseFormat = "wav"
+        };
+
+        // Act
+        var data = await handler.CreateSpeech(new SpeechCreationModelIdentifier(), request);
+
+        // Assert
+        PrintResult(data);
+        Assert.AreEqual("marin.wav", data.Audio.Name);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateSpeech_OpenAi_NewVoiceWithLegacyModel_ThrowsMisconfigException(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var model = new SpeechCreationModelIdentifier { ModelId = "tts-1-hd" };
+        var request = new CreateSpeechRequest { InputText = "Hello.", Voice = "cedar" };
+
+        // Act
+        var ex = await Assert.ThrowsExactlyAsync<PluginMisconfigurationException>(async () =>
+            await handler.CreateSpeech(model, request));
+
+        // Assert
+        Assert.Contains("Voice 'cedar' is not supported when using the 'tts-1-hd' model.", ex.Message);
+    }
 }

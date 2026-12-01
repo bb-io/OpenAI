@@ -10,12 +10,19 @@ public class VoiceDataSourceHandler : IStaticDataSourceItemHandler
     {
         return new List<DataSourceItem>
         {
-            new( "alloy", "Alloy" ),
-            new( "echo", "Echo" ),
-            new( "fable", "Fable" ),
-            new( "onyx", "Onyx" ),
-            new( "nova", "Nova" ),
-            new( "shimmer", "Shimmer" ),
+            new("alloy", "Alloy"),
+            new("ash", "Ash"),
+            new("ballad", "Ballad"),
+            new("cedar", "Cedar"),
+            new("coral", "Coral"),
+            new("echo", "Echo"),
+            new("fable", "Fable"),
+            new("marin", "Marin"),
+            new("nova", "Nova"),
+            new("onyx", "Onyx"),
+            new("sage", "Sage"),
+            new("shimmer", "Shimmer"),
+            new("verse", "Verse"),
         };
     }
 }

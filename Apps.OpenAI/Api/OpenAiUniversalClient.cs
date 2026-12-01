@@ -222,6 +222,32 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
         return selectedModel;
     }
 
+    // Same rules as transcription: Azure speaks with the connection's deployment, and an embedded
+    // connection's text model is never used as a speech fallback.
+    public async Task<string> ResolveSpeechModelAsync(string? inputModel)
+    {
+        if (ConnectionType == ConnectionTypes.AzureOpenAi)
+        {
+            return GetModel();
+        }
+
+        if (!string.IsNullOrWhiteSpace(inputModel))
+        {
+            return inputModel;
+        }
+
+        var models = await ExecuteWithErrorHandling<ModelsList>(new OpenAIRequest("/models", Method.Get));
+        var selectedModel = SpeechModelOrdering.SelectDefaultModel(models.Data);
+
+        if (string.IsNullOrWhiteSpace(selectedModel))
+        {
+            throw new PluginMisconfigurationException(
+                "Couldn't find a compatible speech model. Please specify a model in the 'Model ID' input.");
+        }
+
+        return selectedModel;
+    }
+
     public async Task<string> ResolveImageGenerationModelAsync(string? inputModel)
     {
         if (!string.IsNullOrWhiteSpace(inputModel))
