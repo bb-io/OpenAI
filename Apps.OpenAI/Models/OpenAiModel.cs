@@ -7,6 +7,8 @@ namespace Apps.OpenAI.Models;
 public sealed class OpenAiModel(string? modelId)
 {
     private static readonly Regex SnapshotSuffixRegex = new(@"-\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled);
+    // Older snapshots carry a month-day suffix instead of a date, such as tts-1-hd-1106.
+    private static readonly Regex LegacySnapshotSuffixRegex = new(@"-\d{4}$", RegexOptions.Compiled);
     private static readonly Regex OModelRegex = new(@"^o\d", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex GeneralOModelRegex = new(
         @"^o\d+(?:-(?:mini|pro))?$",
@@ -42,6 +44,12 @@ public sealed class OpenAiModel(string? modelId)
 
     public bool IsSnapshot() => SnapshotSuffixRegex.IsMatch(NormalizedId);
 
+    // Text model selection relies on IsSnapshot() alone, so the legacy format is only counted here.
+    public bool IsAnySnapshot() => IsSnapshot() || LegacySnapshotSuffixRegex.IsMatch(NormalizedId);
+
+    public bool ContainsAny(params string[] tokens)
+        => tokens.Any(token => NormalizedId.Contains(token, StringComparison.Ordinal));
+
     public string GetFamilyKey()
     {
         var match = SnapshotSuffixRegex.Match(NormalizedId);
@@ -58,7 +66,7 @@ public sealed class OpenAiModel(string? modelId)
         if (NormalizedId == "chat-latest" || NormalizedId.Contains("chat-latest"))
             return false;
 
-        return ExcludedTextModelTokens.All(token => !NormalizedId.Contains(token));
+        return !ContainsAny(ExcludedTextModelTokens);
     }
 
     public bool IsGenericGptAlias()

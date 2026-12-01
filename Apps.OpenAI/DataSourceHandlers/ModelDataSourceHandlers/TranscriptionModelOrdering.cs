@@ -17,22 +17,16 @@ public static class TranscriptionModelOrdering
 
     public static bool IsTranscriptionModel(string modelId)
     {
-        var id = modelId.ToLowerInvariant();
+        var model = new OpenAiModel(modelId);
 
-        return (id.Contains("transcribe") || id.StartsWith("whisper")) &&
-               ExcludedTokens.All(token => !id.Contains(token));
+        return (model.ContainsAny("transcribe") || model.NormalizedId.StartsWith("whisper", StringComparison.Ordinal)) &&
+               !model.ContainsAny(ExcludedTokens);
     }
 
-    // Recommended family first, aliases before dated snapshots, then newest first.
     public static IReadOnlyList<ModelDto> Sort(IEnumerable<ModelDto> models)
-        => models
-            .Select(model => new { Model = model, Info = new OpenAiModel(model.Id) })
-            .OrderBy(x => x.Info.GetFamilyKey().StartsWith(RecommendedFamily, StringComparison.Ordinal) ? 0 : 1)
-            .ThenBy(x => x.Info.IsSnapshot() ? 1 : 0)
-            .ThenByDescending(x => x.Model.Created)
-            .ThenBy(x => x.Model.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(x => x.Model)
-            .ToList();
+        => ModelOrdering.PreferredFirst(
+            models,
+            model => model.GetFamilyKey().StartsWith(RecommendedFamily, StringComparison.Ordinal));
 
     // Diarization changes the output shape and drops prompts, so it is only used when chosen explicitly.
     public static string? SelectDefaultModel(IEnumerable<ModelDto> models)
