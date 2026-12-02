@@ -6,7 +6,8 @@ namespace Apps.OpenAI.Models.Identifiers;
 
 public class ImageGenerationModelIdentifier
 {
-    [Display("Model ID")]
+    [Display("Model", Description =
+        "Optional. If empty, the app selects the newest recommended GPT Image model available to the connection.")]
     [DataSource(typeof(ImageGenerationModelDataSourceHandler))]
-    public string ModelId { get; set; }
+    public string? ModelId { get; set; }
 }

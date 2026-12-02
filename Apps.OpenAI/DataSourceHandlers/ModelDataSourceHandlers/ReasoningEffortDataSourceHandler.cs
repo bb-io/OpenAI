@@ -11,9 +11,12 @@ public class ReasoningEffortDataSourceHandler : IStaticDataSourceItemHandler
         return
         [
             new("none", "None"),
+            new("minimal", "Minimal"),
             new("low", "Low"),
             new("medium", "Medium"),
-            new("high", "High")
+            new("high", "High"),
+            new("xhigh", "Extra high"),
+            new("max", "Maximum")
         ];
     }
 }

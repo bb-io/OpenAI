@@ -2,6 +2,7 @@
 using Apps.OpenAI.Api.Requests;
 using Apps.OpenAI.Dtos;
 using Apps.OpenAI.Extensions;
+using Apps.OpenAI.Models;
 using Apps.OpenAI.Models.Identifiers;
 using Apps.OpenAI.Models.Requests;
 using Apps.OpenAI.Models.Requests.Audio;
@@ -25,7 +26,8 @@ namespace Apps.OpenAI.Actions;
 public class AudioActions(InvocationContext invocationContext, IFileManagementClient fileManagementClient)
     : BaseActions(invocationContext, fileManagementClient)
 {
-    [Action("Create English translation", Description = "Translates speech from an audio or video file into English text.")]
+    [Action("Create English translation (deprecated)", Description = "Translates speech from an audio or video file into English text. " +
+        "OpenAI shuts down this endpoint on February 26, 2027. Use 'Create transcription' and then 'Translate text' instead, which also supports languages other than English.")]
     public async Task<TranslationResponse> CreateTranslation([ActionParameter] TranslationRequest input)
     {
         var request = new OpenAIRequest("/audio/translations", Method.Post);
@@ -45,71 +47,55 @@ public class AudioActions(InvocationContext invocationContext, IFileManagementCl
         [ActionParameter] AudioModelIdentifier audioModelIdentifier,
         [ActionParameter] TranscriptionRequest input)
     {
-        bool isDiarizationModel = string.Equals(
-            audioModelIdentifier.ModelId, 
-            "gpt-4o-transcribe-diarize", 
-            StringComparison.OrdinalIgnoreCase);
-        ValidateTranscriptionRequest(audioModelIdentifier, input, isDiarizationModel);
+        var model = await UniversalClient.ResolveTranscriptionModelAsync(audioModelIdentifier.ModelId);
+        var capabilities = TranscriptionModelCapabilities.For(model);
+        var timestampGranularities = NonEmpty(input.TimestampGranularities);
+        var keywords = NonEmpty(input.Keywords);
+        capabilities.ValidateRequest(model, input.Prompt, timestampGranularities, keywords);
 
-        var request = GenerateBaseAudioRequest(audioModelIdentifier.ModelId, "/audio/transcriptions", Method.Post);
+        var request = GenerateBaseAudioRequest(model, "/audio/transcriptions", Method.Post);
 
         var fileStream = await FileManagementClient.DownloadAsync(input.File);
         var fileBytes = await fileStream.GetByteData();
         request.AddFile("file", fileBytes, input.File.Name);
 
-        request.AddParameter("response_format", GetResponseFormat(audioModelIdentifier.ModelId));
+        request.AddParameter("response_format", capabilities.ResponseFormatFor(timestampGranularities.Count > 0));
         request.AddParameter("temperature", input.Temperature ?? 0);
         request.AddParameterIfNotNull("language", input.Language);
         request.AddParameterIfNotNull("prompt", input.Prompt);
 
-        if (isDiarizationModel)
+        if (capabilities.IsDiarization)
         {
             request.AddParameter("chunking_strategy", "auto");
         }
 
-        if (input.TimestampGranularities is not null && input.TimestampGranularities.Any())
+        foreach (var granularity in timestampGranularities)
         {
-            foreach (var granularity in input.TimestampGranularities)
-            {
-                request.AddParameter("timestamp_granularities[]", granularity);
-            }
+            request.AddParameter("timestamp_granularities[]", granularity);
         }
-        
+
+        foreach (var keyword in keywords)
+        {
+            request.AddParameter("keywords[]", keyword);
+        }
+
         var response = await UniversalClient.ExecuteWithErrorHandling<TranscriptionDto>(request);
         var words = response.Words?.Select(x => new WordResponse(x)).ToList() ?? [];
         var segments = response.Segments?.Select(x => new SegmentResponse(x)).ToList() ?? [];
-        
+
         return new()
         {
-            Transcription = BuildTranscription(response, isDiarizationModel),
+            Transcription = BuildTranscription(response, capabilities.IsDiarization),
             Words = words,
-            Segments = segments
+            Segments = segments,
+            DetectedLanguages = response.Languages?
+                .Select(x => x.Code)
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .ToList() ?? []
         };
 
-        static string GetResponseFormat(string model) => model switch
-        {
-            "whisper-1" => "verbose_json",
-            "gpt-4o-transcribe-diarize" => "diarized_json",
-            _ => "json"
-        };
-
-        static void ValidateTranscriptionRequest(
-            AudioModelIdentifier audioModelIdentifier, 
-            TranscriptionRequest input, 
-            bool isDiarizationModel)
-        {
-            bool isWhisperModel = string.Equals(audioModelIdentifier.ModelId, "whisper-1", StringComparison.OrdinalIgnoreCase);
-            
-            if (isDiarizationModel && input.Prompt is not null)
-            {
-                throw new PluginMisconfigurationException("Prompt parameter is not supported when using the 'gpt-4o-transcribe-diarize' model.");
-            }
-
-            if (!isWhisperModel && input.TimestampGranularities is not null && input.TimestampGranularities.Any())
-            {
-                throw new PluginMisconfigurationException("Timestamp granularities are only supported when using the 'whisper-1' model.");
-            }
-        }
+        static List<string> NonEmpty(IEnumerable<string>? values)
+            => values?.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList() ?? [];
 
         static string BuildTranscription(TranscriptionDto response, bool isDiarizationModel)
         {
@@ -169,24 +155,33 @@ public class AudioActions(InvocationContext invocationContext, IFileManagementCl
         [ActionParameter] SpeechCreationModelIdentifier modelIdentifier,
         [ActionParameter] CreateSpeechRequest input)
     {
-        var model = UniversalClient.GetModel(modelIdentifier.ModelId ?? "tts-1-hd");
+        var model = await UniversalClient.ResolveSpeechModelAsync(modelIdentifier.ModelId);
+        var voice = string.IsNullOrWhiteSpace(input.Voice) ? "alloy" : input.Voice.Trim();
         var responseFormat = input.ResponseFormat ?? "mp3";
+        SpeechModelCapabilities.For(model).ValidateRequest(model, voice, input.Instructions);
+
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["input"] = input.InputText,
+            ["voice"] = voice,
+            ["response_format"] = responseFormat,
+            ["speed"] = input.Speed ?? 1.0f
+        };
+
+        if (!string.IsNullOrWhiteSpace(input.Instructions))
+        {
+            body["instructions"] = input.Instructions;
+        }
 
         var request = new OpenAIRequest("/audio/speech", Method.Post);
-        request.AddJsonBody(new
-        {
-            model,
-            input = input.InputText,
-            voice = input.Voice ?? "alloy",
-            response_format = responseFormat,
-            speed = input.Speed ?? 1.0f
-        });
+        request.AddJsonBody(body);
 
         var response = await UniversalClient.ExecuteWithErrorHandling(request);
 
         using var stream = new MemoryStream(response.RawBytes);
-        var file = await FileManagementClient.UploadAsync(stream, response.ContentType,
-            $"{input.OutputAudioName ?? input.Voice}.{responseFormat}");
+        var fileName = string.IsNullOrWhiteSpace(input.OutputAudioName) ? voice : input.OutputAudioName;
+        var file = await FileManagementClient.UploadAsync(stream, response.ContentType, $"{fileName}.{responseFormat}");
 
         return new(file);
     }

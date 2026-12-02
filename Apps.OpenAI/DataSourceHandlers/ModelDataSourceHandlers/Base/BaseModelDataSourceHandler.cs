@@ -4,12 +4,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Apps.OpenAI.Api;
-using Apps.OpenAI.Api.Requests;
 using Apps.OpenAI.Dtos;
 using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Dynamic;
 using Blackbird.Applications.Sdk.Common.Invocation;
-using RestSharp;
 
 namespace Apps.OpenAI.DataSourceHandlers.ModelDataSourceHandlers.Base;
 
@@ -25,10 +23,9 @@ public abstract class BaseModelDataSourceHandler(InvocationContext invocationCon
     public async Task<IEnumerable<DataSourceItem>> GetDataAsync(DataSourceContext context, CancellationToken cancellationToken)
     {
         var client = new OpenAiUniversalClient(InvocationContext.AuthenticationCredentialsProviders);
-        var request = new OpenAIRequest("/models", Method.Get);
-        var models = await client.ExecuteWithErrorHandling<ModelsList>(request);
+        var models = await client.GetModelsAsync();
 
-        var filteredModels = models.Data
+        var filteredModels = models
             .Where(model => ModelIdFilter(model.Id))
             .Where(model => context.SearchString == null || model.Id.Contains(context.SearchString, StringComparison.OrdinalIgnoreCase))
             .ToList();

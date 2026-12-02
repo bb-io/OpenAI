@@ -10,8 +10,10 @@ public class QualityDataSourceHandler : IStaticDataSourceItemHandler
     {
         return new List<DataSourceItem>()
         {
-            new( "hd", "HD" ),
-            new( "standard", "Standard"),
+            new("auto", "Auto (recommended)"),
+            new("low", "Low"),
+            new("medium", "Medium"),
+            new("high", "High"),
         };
     }
 }

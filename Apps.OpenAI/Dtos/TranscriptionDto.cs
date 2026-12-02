@@ -8,7 +8,9 @@ public record TranscriptionDto(string Text) : TextDto(Text)
     public WordDto[]? Words { get; init; }
     
     public SegmentDto[]? Segments { get; init; }
-    
+
+    public TranscriptionLanguageDto[]? Languages { get; init; }
+
     public double Temperature { get; init; }
     
     public double AvgLogprob { get; init; }
@@ -17,6 +19,8 @@ public record TranscriptionDto(string Text) : TextDto(Text)
     
     public double NoSpeechProb { get; init; }
 }
+
+public record TranscriptionLanguageDto(string Code);
 
 public record WordDto(string Word, double Start, double End);
 

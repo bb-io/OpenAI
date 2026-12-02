@@ -2,6 +2,7 @@ using Apps.OpenAI.Api.Requests;
 using Apps.OpenAI.Constants;
 using Apps.OpenAI.DataSourceHandlers.ModelDataSourceHandlers;
 using Apps.OpenAI.Dtos;
+using Apps.OpenAI.Models;
 using Apps.OpenAI.Models.Responses.Batch;
 using Apps.OpenAI.Utils;
 using Blackbird.Applications.Sdk.Common.Authentication;
@@ -159,6 +160,24 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
         };
     }
 
+    // The model a text request will use, when it is known without calling the API: the Azure
+    // deployment, or the input model falling back to the one set on an embedded connection.
+    // Null means the default model is picked from the account's models at request time.
+    public string? GetConfiguredTextModel(string? inputModel)
+    {
+        var connectionModel = credentials.FirstOrDefault(x => x.KeyName == CredNames.Model)?.Value;
+
+        return ConnectionType switch
+        {
+            ConnectionTypes.AzureOpenAi => connectionModel,
+            ConnectionTypes.OpenAiEmbedded => string.IsNullOrWhiteSpace(inputModel) ? connectionModel : inputModel,
+            _ => string.IsNullOrWhiteSpace(inputModel) ? null : inputModel
+        };
+    }
+
+    public OpenAiModelCapabilities GetModelCapabilities(string? model)
+        => OpenAiModelCapabilities.For(model, ConnectionType);
+
     public async Task<string> ResolveTextChatModelAsync(string? inputModel)
     {
         if (!string.IsNullOrWhiteSpace(inputModel))
@@ -177,18 +196,76 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
         };
     }
 
-    private async Task<string> ResolveLatestGeneralTextModelAsync()
-    {
-        var request = new OpenAIRequest("/models", Method.Get);
-        var models = await ExecuteWithErrorHandling<ModelsList>(request);
+    public Task<string> ResolveTranscriptionModelAsync(string? inputModel)
+        => ResolveAudioModelAsync(
+            inputModel,
+            TranscriptionModelOrdering.SelectDefaultModel,
+            "Couldn't find a compatible transcription model. Please specify a model in the 'Model' input.");
 
-        var selectedModel = TextChatModelOrdering.SelectDefaultTextModel(models.Data);
-        if (string.IsNullOrWhiteSpace(selectedModel))
+    public Task<string> ResolveSpeechModelAsync(string? inputModel)
+        => ResolveAudioModelAsync(
+            inputModel,
+            SpeechModelOrdering.SelectDefaultModel,
+            "Couldn't find a compatible speech model. Please specify a model in the 'Model ID' input.");
+
+    public async Task<string> ResolveImageGenerationModelAsync(string? inputModel)
+    {
+        if (!string.IsNullOrWhiteSpace(inputModel))
         {
-            throw new PluginMisconfigurationException("Couldn't find a compatible model for this action. Please specify a model in the 'Model' input.");
+            return inputModel;
         }
 
-        return selectedModel;
+        return await SelectAccountModelAsync(
+            SelectDefaultImageModel,
+            "Couldn't find a compatible image generation model. Please specify a model in the 'Model ID' input.");
+    }
+
+    public async Task<IEnumerable<ModelDto>> GetModelsAsync()
+        => (await ExecuteWithErrorHandling<ModelsList>(new OpenAIRequest("/models", Method.Get))).Data;
+
+    internal static string? SelectDefaultImageModel(IEnumerable<ModelDto> models)
+    {
+        var candidates = models
+            .Where(model => ImageGenerationModelDataSourceHandler.IsImageGenerationModel(model.Id))
+            .ToList();
+
+        return candidates.OrderByDescending(model => model.Created).FirstOrDefault()?.Id;
+    }
+
+    private Task<string> ResolveLatestGeneralTextModelAsync()
+        => SelectAccountModelAsync(
+            TextChatModelOrdering.SelectDefaultTextModel,
+            "Couldn't find a compatible model for this action. Please specify a model in the 'Model' input.");
+
+    // Azure uses the connection's deployment, so its name is what describes the model. An embedded
+    // connection's model is a text model, so it is never used as an audio fallback.
+    private async Task<string> ResolveAudioModelAsync(
+        string? inputModel,
+        Func<IEnumerable<ModelDto>, string?> selectDefault,
+        string notFoundMessage)
+    {
+        if (ConnectionType == ConnectionTypes.AzureOpenAi)
+        {
+            return GetModel();
+        }
+
+        if (!string.IsNullOrWhiteSpace(inputModel))
+        {
+            return inputModel;
+        }
+
+        return await SelectAccountModelAsync(selectDefault, notFoundMessage);
+    }
+
+    private async Task<string> SelectAccountModelAsync(
+        Func<IEnumerable<ModelDto>, string?> select,
+        string notFoundMessage)
+    {
+        var selectedModel = select(await GetModelsAsync());
+
+        return string.IsNullOrWhiteSpace(selectedModel)
+            ? throw new PluginMisconfigurationException(notFoundMessage)
+            : selectedModel;
     }
 
     private static ChatCompletionDto MapToChatCompletionDto(OpenAiResponseDto response)

@@ -1,6 +1,7 @@
 ﻿using Apps.OpenAI.Actions.Base;
 using Apps.OpenAI.Constants;
 using Apps.OpenAI.Dtos;
+using Apps.OpenAI.Models;
 using Apps.OpenAI.Models.Identifiers;
 using Apps.OpenAI.Models.Requests.Background;
 using Apps.OpenAI.Models.Requests.Chat;
@@ -143,6 +144,12 @@ public class ReportingActions(InvocationContext invocationContext, IFileManageme
     public async Task<BackgroundProcessingResponse> CreateMqmReportInBackground([ActionParameter] CreateMqmReportInBackgroundRequest request)
     {
         var effectiveModel = await ResolveTextChatModelAsync(request.ModelId);
+        if (!UniversalClient.GetModelCapabilities(effectiveModel).SupportsStructuredOutput)
+        {
+            throw new PluginMisconfigurationException(
+                $"Model '{effectiveModel}' does not support Structured Outputs. Please select a compatible text model.");
+        }
+
         var stream = await FileManagementClient.DownloadAsync(request.File);
         var loadResult = Transformation.Load(stream, request.File.Name, request.File.ContentType);
         if (!loadResult.Success)

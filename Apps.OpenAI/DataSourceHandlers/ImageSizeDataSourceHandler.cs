@@ -13,11 +13,10 @@ public class ImageSizeDataSourceHandler : IStaticDataSourceItemHandler
     {
         return new List<DataSourceItem>
         {
-            new( "256x256", "256x256 (dall-e-2)" ),
-            new( "512x512", "512x512 (dall-e-2)" ),
-            new( "1024x1024", "1024x1024" ),
-            new( "1792x1024", "1792x1024 (dall-e-3)" ),
-            new( "1024x1792", "1024x1792 (dall-e-3)" ),
+            new("auto", "Auto (recommended)"),
+            new("1024x1024", "1024x1024 (square)"),
+            new("1536x1024", "1536x1024 (landscape)"),
+            new("1024x1536", "1024x1536 (portrait)"),
         };
     }
 }

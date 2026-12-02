@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -6,7 +7,15 @@ namespace Apps.OpenAI.Models;
 public sealed class OpenAiModel(string? modelId)
 {
     private static readonly Regex SnapshotSuffixRegex = new(@"-\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled);
+    // Older snapshots carry a month-day suffix instead of a date, such as tts-1-hd-1106.
+    private static readonly Regex LegacySnapshotSuffixRegex = new(@"-\d{4}$", RegexOptions.Compiled);
     private static readonly Regex OModelRegex = new(@"^o\d", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex GeneralOModelRegex = new(
+        @"^o\d+(?:-(?:mini|pro))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex GeneralGptModelRegex = new(
+        @"^gpt-\d+(?:\.\d+)?o?(?:-(?:astra|sol|terra|luna|mini|nano|pro))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly string[] ExcludedTextModelTokens =
     [
         "audio",
@@ -15,6 +24,7 @@ public sealed class OpenAiModel(string? modelId)
         "embedding",
         "image",
         "instruct",
+        "live",
         "moderation",
         "realtime",
         "search",
@@ -34,6 +44,12 @@ public sealed class OpenAiModel(string? modelId)
 
     public bool IsSnapshot() => SnapshotSuffixRegex.IsMatch(NormalizedId);
 
+    // Text model selection relies on IsSnapshot() alone, so the legacy format is only counted here.
+    public bool IsAnySnapshot() => IsSnapshot() || LegacySnapshotSuffixRegex.IsMatch(NormalizedId);
+
+    public bool ContainsAny(params string[] tokens)
+        => tokens.Any(token => NormalizedId.Contains(token, StringComparison.Ordinal));
+
     public string GetFamilyKey()
     {
         var match = SnapshotSuffixRegex.Match(NormalizedId);
@@ -50,11 +66,11 @@ public sealed class OpenAiModel(string? modelId)
         if (NormalizedId == "chat-latest" || NormalizedId.Contains("chat-latest"))
             return false;
 
-        return ExcludedTextModelTokens.All(token => !NormalizedId.Contains(token));
+        return !ContainsAny(ExcludedTextModelTokens);
     }
 
     public bool IsGenericGptAlias()
-        => NormalizedId.StartsWith("gpt-") &&
+        => IsGeneralGptModel() &&
            !IsSnapshot() &&
            !NormalizedId.Contains("-mini") &&
            !NormalizedId.Contains("-nano") &&
@@ -66,39 +82,74 @@ public sealed class OpenAiModel(string? modelId)
             return false;
 
         var familyKey = GetFamilyKey();
-        return familyKey.StartsWith("gpt-") &&
+        return GeneralGptModelRegex.IsMatch(familyKey) &&
                !familyKey.Contains("-mini") &&
                !familyKey.Contains("-nano") &&
                !familyKey.Contains("-pro");
     }
 
     public bool IsGptProModel()
-        => NormalizedId.StartsWith("gpt-") && NormalizedId.Contains("-pro");
+        => IsGeneralGptModel() && NormalizedId.Contains("-pro");
 
     public bool IsGptMiniOrNanoModel()
-        => NormalizedId.StartsWith("gpt-") &&
+        => IsGeneralGptModel() &&
            (NormalizedId.Contains("-mini") || NormalizedId.Contains("-nano"));
 
     public bool IsOModel() => OModelRegex.IsMatch(NormalizedId);
 
-    public bool SupportsReasoningEffort()
-        => NormalizedId.StartsWith("gpt-5") || IsOModel();
+    public bool IsDefaultTextModelCandidate()
+        => IsGeneralGptModel() || GeneralOModelRegex.IsMatch(GetFamilyKey());
 
-    public bool SupportsTopP(string? reasoningEffort)
+    public bool SupportsStructuredOutput()
     {
         if (!IsSpecified)
-            return true;
-
-        var normalizedReasoningEffort = reasoningEffort?.Trim().ToLowerInvariant();
-
-        if (NormalizedId.StartsWith("gpt-5"))
         {
-            if (NormalizedId.StartsWith("gpt-5.1") || NormalizedId.StartsWith("gpt-5.2"))
-                return normalizedReasoningEffort == "none";
-
             return false;
         }
 
-        return true;
+        var family = GetFamilyKey();
+
+        if (GeneralOModelRegex.IsMatch(family))
+        {
+            return true;
+        }
+
+        if (!IsGeneralGptModel())
+        {
+            return false;
+        }
+
+        var majorVersionMatch = Regex.Match(family, @"^gpt-(\d+)", RegexOptions.IgnoreCase);
+        if (majorVersionMatch.Success &&
+            int.TryParse(majorVersionMatch.Groups[1].Value, out var majorVersion) &&
+            majorVersion >= 5)
+        {
+            return true;
+        }
+
+        if (family.StartsWith("gpt-4.1", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (family == "gpt-4o-mini")
+        {
+            return true;
+        }
+
+        if (family != "gpt-4o")
+        {
+            return false;
+        }
+
+        if (!IsSnapshot())
+        {
+            return true;
+        }
+
+        var snapshot = NormalizedId[^10..];
+        return string.CompareOrdinal(snapshot, "2024-08-06") >= 0;
     }
+
+    private bool IsGeneralGptModel() => GeneralGptModelRegex.IsMatch(GetFamilyKey());
 }

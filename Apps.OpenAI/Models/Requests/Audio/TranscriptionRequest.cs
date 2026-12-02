@@ -10,7 +10,7 @@ public class TranscriptionRequest
 {
     public FileReference File { get; set; }
 
-    [Display("Language (ISO 639-1)")]
+    [Display("Audio language", Description = "Language spoken in the audio. Setting it improves accuracy and speed.")]
     [StaticDataSource(typeof(IsoLanguageDataSourceHandler))]
     public string? Language { get; set; }
 
@@ -18,12 +18,16 @@ public class TranscriptionRequest
     [StaticDataSource(typeof(TemperatureDataSourceHandler))]
     public float? Temperature { get; set; }
 
-    [Display("Timestamp granularities", Description = "By default, the API returns timestamps at the segment level. " +
-                                                      "Only supported when using 'whisper-1'.")]
+    [Display("Timestamp granularities", Description = "Return word and/or segment timestamps. " +
+                                                      "Only supported by models that return timestamps, such as 'whisper-1'.")]
     [StaticDataSource(typeof(TimestampGranularitiesSourceHandler))]
     public IEnumerable<string>? TimestampGranularities { get; set; }
 
     [Display("Prompt", Description = "Text to guide the model's style or continue a previous audio segment, should match the audio language. " +
                                      "Not supported when using 'gpt-4o-transcribe-diarize'.")]
     public string? Prompt { get; set; }
+
+    [Display("Keywords", Description = "Words or phrases that appear in the audio, such as names, brands or domain terms, " +
+                                       "to improve how they are transcribed. Only supported when using 'gpt-transcribe'.")]
+    public IEnumerable<string>? Keywords { get; set; }
 }

@@ -23,7 +23,10 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
     private readonly object _gate = new();
     private string? _modelUsed;
 
-    public LlmCapabilities Capabilities { get; } = CapabilitiesFor(model, settings.MaxOutputTokens);
+    public LlmCapabilities Capabilities { get; } = CapabilitiesFor(
+        client.GetConfiguredTextModel(model),
+        settings.MaxOutputTokens,
+        client.ConnectionType);
 
     public string? ModelUsed
     {
@@ -41,7 +44,7 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
         cancellationToken.ThrowIfCancellationRequested();
 
         var resolvedModel = await _resolvedModel.Value;
-        var completion = await client.ExecuteApiRequestAsync(Body(request, resolvedModel, settings));
+        var completion = await client.ExecuteApiRequestAsync(Body(request, resolvedModel, settings, client.ConnectionType));
 
         RecordModelUsed(string.IsNullOrWhiteSpace(completion.Usage.ModelUsed) ? resolvedModel : completion.Usage.ModelUsed);
 
@@ -49,7 +52,11 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
     }
 
     // Shared with OpenAiBatchLlmClient, so a batch line carries exactly the body a direct call sends.
-    internal static Dictionary<string, object> Body(LlmRequest request, string resolvedModel, OpenAiLlmSettings settings)
+    internal static Dictionary<string, object> Body(
+        LlmRequest request,
+        string resolvedModel,
+        OpenAiLlmSettings settings,
+        string connectionType)
     {
         var body = new Dictionary<string, object>
         {
@@ -62,7 +69,13 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             }
         };
 
-        var openAiModel = new OpenAiModel(resolvedModel);
+        var capabilities = OpenAiModelCapabilities.For(resolvedModel, connectionType);
+        capabilities.ValidateRequestOptions(
+            resolvedModel,
+            settings.ReasoningEffort,
+            settings.MaxOutputTokens,
+            settings.Temperature,
+            settings.TopP);
 
         if (settings.MaxOutputTokens is { } maxOutputTokens)
         {
@@ -74,17 +87,17 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
             body["temperature"] = temperature;
         }
 
-        if (settings.TopP is { } topP && openAiModel.SupportsTopP(settings.ReasoningEffort))
+        if (settings.TopP is { } topP)
         {
             body["top_p"] = topP;
         }
 
-        if (openAiModel.SupportsReasoningEffort() && !string.IsNullOrWhiteSpace(settings.ReasoningEffort))
+        if (capabilities.SupportsReasoning && !string.IsNullOrWhiteSpace(settings.ReasoningEffort))
         {
             body["reasoning"] = new Dictionary<string, object> { ["effort"] = settings.ReasoningEffort };
         }
 
-        if (request.ResponseSchema is { } schema)
+        if (request.ResponseSchema is { } schema && capabilities.SupportsStructuredOutput)
         {
             body["text"] = new Dictionary<string, object>
             {
@@ -119,38 +132,22 @@ public sealed class OpenAiLlmClient(OpenAiUniversalClient client, string? model,
         }
     }
 
-    internal static LlmCapabilities CapabilitiesFor(string? model, int? requestedMaxOutputTokens)
+    // configuredModel comes from OpenAiUniversalClient.GetConfiguredTextModel. When it is empty the
+    // default model is picked at request time, and only models with Structured Outputs qualify.
+    internal static LlmCapabilities CapabilitiesFor(
+        string? configuredModel,
+        int? requestedMaxOutputTokens,
+        string connectionType)
     {
-        var (contextTokens, maxOutputTokens) = LimitsFor(new OpenAiModel(model));
+        var capabilities = OpenAiModelCapabilities.For(configuredModel, connectionType);
+        var supportsStructuredOutput = capabilities.SupportsStructuredOutput ||
+                                       string.IsNullOrWhiteSpace(configuredModel);
 
         return new LlmCapabilities(
-            SupportsStructuredOutput: true,
-            ContextTokens: contextTokens,
+            SupportsStructuredOutput: supportsStructuredOutput,
+            ContextTokens: capabilities.ContextTokens,
             MaxOutputTokens: requestedMaxOutputTokens is > 0
-                ? Math.Min(requestedMaxOutputTokens.Value, maxOutputTokens)
-                : maxOutputTokens);
-    }
-
-    // Unknown names, such as Azure deployment names, fall through to the conservative default.
-    private static (int ContextTokens, int MaxOutputTokens) LimitsFor(OpenAiModel model)
-    {
-        var id = model.NormalizedId;
-
-        if (id.StartsWith("gpt-5"))
-        {
-            return (400_000, 128_000);
-        }
-
-        if (id.StartsWith("gpt-4.1"))
-        {
-            return (1_047_576, 32_768);
-        }
-
-        if (model.IsOModel())
-        {
-            return (200_000, 100_000);
-        }
-
-        return (128_000, 16_384);
+                ? Math.Min(requestedMaxOutputTokens.Value, capabilities.MaxOutputTokens)
+                : capabilities.MaxOutputTokens);
     }
 }

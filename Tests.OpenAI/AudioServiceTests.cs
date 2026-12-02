@@ -132,7 +132,68 @@ public class AudioServiceTests : TestBaseWithContext
         );
 
         // Assert
-        Assert.Contains("Timestamp granularities are only supported when using the 'whisper-1' model.", ex.Message);
+        Assert.Contains("Timestamp granularities are not supported when using the 'gpt-4o-transcribe-diarize' model.", ex.Message);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateTranscription_OpenAi_WithoutModel_UsesRecommendedModelAndDetectsLanguage(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var request = new TranscriptionRequest
+        {
+            File = new FileReference { Name = "tts delorean.mp3" },
+            Language = "en",
+            Keywords = ["DeLorean", "DMC"]
+        };
+
+        // Act
+        var result = await handler.CreateTranscription(new AudioModelIdentifier(), request);
+
+        // Assert
+        PrintResult(result);
+        Assert.Contains("DeLorean", result.Transcription);
+        Assert.Contains("en", result.DetectedLanguages);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateTranscription_OpenAi_Whisper_ReturnsWordTimestamps(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var model = new AudioModelIdentifier { ModelId = "whisper-1" };
+        var request = new TranscriptionRequest
+        {
+            File = new FileReference { Name = "tts delorean.mp3" },
+            TimestampGranularities = ["word"]
+        };
+
+        // Act
+        var result = await handler.CreateTranscription(model, request);
+
+        // Assert
+        PrintResult(result);
+        Assert.AreNotEqual(0, result.Words.Count);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateTranscription_OpenAi_KeywordsWithoutGptTranscribe_ThrowsMisconfigException(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var model = new AudioModelIdentifier { ModelId = "gpt-4o-transcribe" };
+        var request = new TranscriptionRequest
+        {
+            File = new FileReference { Name = "tts delorean.mp3" },
+            Keywords = ["DeLorean"]
+        };
+
+        // Act
+        var ex = await Assert.ThrowsExactlyAsync<PluginMisconfigurationException>(async () =>
+            await handler.CreateTranscription(model, request));
+
+        // Assert
+        Assert.Contains("Keywords are not supported when using the 'gpt-4o-transcribe' model.", ex.Message);
     }
 
     [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
@@ -148,5 +209,42 @@ public class AudioServiceTests : TestBaseWithContext
 
         // Assert
         Assert.IsNotNull(data);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateSpeech_OpenAi_WithoutModel_UsesRecommendedModelWithInstructions(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var request = new CreateSpeechRequest
+        {
+            InputText = "Welcome to Blackbird.",
+            Voice = "marin",
+            Instructions = "Speak warmly and slowly.",
+            ResponseFormat = "wav"
+        };
+
+        // Act
+        var data = await handler.CreateSpeech(new SpeechCreationModelIdentifier(), request);
+
+        // Assert
+        PrintResult(data);
+        Assert.AreEqual("marin.wav", data.Audio.Name);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task CreateSpeech_OpenAi_NewVoiceWithLegacyModel_ThrowsMisconfigException(InvocationContext context)
+    {
+        // Arrange
+        var handler = new AudioActions(context, FileManagementClient);
+        var model = new SpeechCreationModelIdentifier { ModelId = "tts-1-hd" };
+        var request = new CreateSpeechRequest { InputText = "Hello.", Voice = "cedar" };
+
+        // Act
+        var ex = await Assert.ThrowsExactlyAsync<PluginMisconfigurationException>(async () =>
+            await handler.CreateSpeech(model, request));
+
+        // Assert
+        Assert.Contains("Voice 'cedar' is not supported when using the 'tts-1-hd' model.", ex.Message);
     }
 }

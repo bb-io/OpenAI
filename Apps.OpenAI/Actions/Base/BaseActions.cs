@@ -154,7 +154,13 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
         object responseFormat = null)
     {
         var resolvedModel = await ResolveTextChatModelAsync(model);
-        var openAiModel = new OpenAiModel(resolvedModel);
+        var capabilities = UniversalClient.GetModelCapabilities(resolvedModel);
+        capabilities.ValidateRequestOptions(
+            resolvedModel,
+            input?.ReasoningEffort,
+            input?.MaximumTokens,
+            input?.Temperature,
+            input?.TopP);
         var body = new Dictionary<string, object>
         {
             { "model", resolvedModel },
@@ -162,7 +168,7 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
             { "input", MapMessagesToResponsesInput(messages) }
         };
 
-        if (input?.TopP != null && openAiModel.SupportsTopP(input.ReasoningEffort))
+        if (input?.TopP != null)
         {
             body["top_p"] = input.TopP.Value;
         }
@@ -174,7 +180,7 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
 
         body.AppendIfNotNull("max_output_tokens", input?.MaximumTokens);
 
-        if (openAiModel.SupportsReasoningEffort() && !string.IsNullOrWhiteSpace(input?.ReasoningEffort))
+        if (capabilities.SupportsReasoning && !string.IsNullOrWhiteSpace(input?.ReasoningEffort))
         {
             body["reasoning"] = new Dictionary<string, object>
             {
@@ -184,6 +190,12 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
 
         if (responseFormat != null)
         {
+            if (!capabilities.SupportsStructuredOutput)
+            {
+                throw new PluginMisconfigurationException(
+                    $"Model '{resolvedModel}' does not support Structured Outputs. Please select a compatible text model.");
+            }
+
             body["text"] = new Dictionary<string, object>
             {
                 ["format"] = responseFormat
