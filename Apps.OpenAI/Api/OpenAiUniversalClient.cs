@@ -89,6 +89,20 @@ public class OpenAiUniversalClient(IEnumerable<AuthenticationCredentialsProvider
         return await ExecuteWithErrorHandling<BatchResponse>(createBatchRequest);
     }
 
+    // Files with the user_data purpose are used as model input (audio and video); they cannot be downloaded again.
+    public async Task<string> UploadUserDataFileAsync(byte[] data, string fileName, string contentType)
+    {
+        var request = new OpenAIRequest("/files", Method.Post)
+            .AddFile("file", data, fileName, contentType)
+            .AddParameter("purpose", "user_data");
+
+        var file = await ExecuteWithErrorHandling<FileDto>(request);
+        return file.Id;
+    }
+
+    public async Task DeleteFileAsync(string fileId)
+        => await ExecuteWithErrorHandling(new OpenAIRequest($"/files/{fileId}", Method.Delete));
+
     public Task<BatchResponse> GetBatchAsync(string batchId)
         => ExecuteWithErrorHandling<BatchResponse>(new OpenAIRequest($"/batches/{batchId}", Method.Get));
 

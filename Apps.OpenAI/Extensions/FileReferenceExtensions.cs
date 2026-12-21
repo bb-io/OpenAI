@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using Apps.OpenAI.Constants;
+using Apps.OpenAI.Models;
+using Apps.OpenAI.Utils;
 using Blackbird.Applications.Sdk.Common.Files;
 
 namespace Apps.OpenAI.Extensions;
@@ -10,10 +12,12 @@ public static class FileReferenceExtensions
 {
     public static bool IsAudio(this FileReference fileReference)
     {
-        return 
-            (!string.IsNullOrWhiteSpace(fileReference.ContentType) && fileReference.ContentType.StartsWith("audio")) || 
-            fileReference.Name.EndsWith(".wav") || 
-            fileReference.Name.EndsWith(".mp3");
+        return MediaInputValidator.GetMediaKind(fileReference) == MediaKind.Audio;
+    }
+
+    public static bool IsVideo(this FileReference fileReference)
+    {
+        return MediaInputValidator.GetMediaKind(fileReference) == MediaKind.Video;
     }
 
     public static bool IsImage(this FileReference fileReference)

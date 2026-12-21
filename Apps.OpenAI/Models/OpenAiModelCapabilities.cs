@@ -14,7 +14,9 @@ public sealed record OpenAiModelCapabilities(
     int MaxOutputTokens,
     IReadOnlySet<string> SupportedReasoningEfforts,
     string? DefaultReasoningEffort,
-    bool IsKnownModel)
+    bool IsKnownModel,
+    bool SupportsAudioInput = false,
+    bool SupportsVideoInput = false)
 {
     private const int ConservativeContextTokens = 128_000;
     private const int ConservativeMaxOutputTokens = 16_384;
@@ -44,7 +46,42 @@ public sealed record OpenAiModelCapabilities(
             MaxOutputTokens: maxOutputTokens,
             SupportedReasoningEfforts: reasoningEfforts,
             DefaultReasoningEffort: defaultReasoningEffort,
-            IsKnownModel: model.IsDefaultTextModelCandidate());
+            IsKnownModel: model.IsDefaultTextModelCandidate(),
+            SupportsAudioInput: SupportsNativeMedia(model),
+            SupportsVideoInput: SupportsNativeMedia(model));
+    }
+
+    // Native audio understanding and the server-side video_read tool are documented for GPT-6.3 Astra only.
+    private static bool SupportsNativeMedia(OpenAiModel model)
+        => model.GetFamilyKey().StartsWith("gpt-6.3-astra", StringComparison.Ordinal);
+
+    // Rejects audio or video input that the model or the connection cannot handle, before anything is uploaded.
+    public void ValidateMediaInput(string modelId, MediaKind kind, string? connectionType)
+    {
+        var label = kind == MediaKind.Audio ? "audio" : "video";
+
+        if (connectionType == ConnectionTypes.AzureOpenAi)
+        {
+            throw new PluginMisconfigurationException(
+                $"Native {label} understanding in chat is not supported for Azure OpenAI connections. " +
+                "Please use an OpenAI connection.");
+        }
+
+        var supported = kind == MediaKind.Audio ? SupportsAudioInput : SupportsVideoInput;
+        if (!supported)
+        {
+            throw new PluginMisconfigurationException(
+                $"Model '{modelId}' does not support {label} input in chat. Please select a model with native " +
+                $"{label} understanding, such as gpt-6.3-astra.");
+        }
+
+        // The hosted video_read tool is rejected by the US regional endpoint ("requires unrestricted processing").
+        if (kind == MediaKind.Video && connectionType == ConnectionTypes.OpenAiUs)
+        {
+            throw new PluginMisconfigurationException(
+                "Video understanding is not available for the OpenAI US regional connection, because the hosted " +
+                "video_read tool requires unrestricted processing. Please use a standard OpenAI connection.");
+        }
     }
 
     // On Azure the model ID is a deployment name chosen by the customer, so an unrecognized name

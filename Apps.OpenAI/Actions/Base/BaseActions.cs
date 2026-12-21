@@ -202,17 +202,81 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
             };
         }
 
+        var tools = new List<object>();
+
+        // Video input is only accepted together with the server-side video_read tool.
+        if (messages.OfType<ChatMediaMessageDto>().Any(x => x.Kind == MediaKind.Video))
+        {
+            tools.Add(new Dictionary<string, object>
+            {
+                ["type"] = "video_read",
+                ["execution"] = "server"
+            });
+        }
+
         if (input is IWebSearchRequest webSearchRequest && webSearchRequest.EnableWebSearch == true)
         {
             ValidateWebSearchConfiguration(resolvedModel, input, webSearchRequest);
 
-            var webSearchTool = BuildWebSearchTool(webSearchRequest);
-            body["tools"] = new[] { webSearchTool };
+            tools.Add(BuildWebSearchTool(webSearchRequest));
             body["tool_choice"] = "auto";
             body["include"] = new[] { "web_search_call.action.sources" };
         }
 
+        if (tools.Count > 0)
+        {
+            body["tools"] = tools;
+        }
+
         return body;
+    }
+
+    // Checks that the model and connection accept the audio or video in the messages, then uploads what must be
+    // sent as a file. The IDs of uploaded files are collected in uploadedFileIds as soon as they exist, so the
+    // caller can delete them in a finally block even when a later step fails.
+    protected async Task PrepareMediaAsync(
+        IEnumerable<BaseChatMessageDto> messages,
+        string? model,
+        List<string> uploadedFileIds)
+    {
+        var mediaMessages = messages.OfType<ChatMediaMessageDto>().ToList();
+        if (mediaMessages.Count == 0)
+            return;
+
+        var resolvedModel = await UniversalClient.ResolveTextChatModelAsync(model);
+        var capabilities = UniversalClient.GetModelCapabilities(resolvedModel);
+
+        foreach (var media in mediaMessages)
+        {
+            capabilities.ValidateMediaInput(resolvedModel, media.Kind, UniversalClient.ConnectionType);
+        }
+
+        foreach (var media in mediaMessages)
+        {
+            var mustUpload = media.Kind == MediaKind.Video || media.Data.Length > MediaInputValidator.MaxInlineAudioBytes;
+            if (!mustUpload)
+                continue;
+
+            var fileId = await UniversalClient.UploadUserDataFileAsync(media.Data, media.FileName, media.MimeType);
+            uploadedFileIds.Add(fileId);
+            media.FileId = fileId;
+        }
+    }
+
+    // Uploaded files stay in the account until deleted, so a failed cleanup must not hide the result of the action.
+    protected async Task DeleteUploadedFilesAsync(IEnumerable<string> fileIds)
+    {
+        foreach (var fileId in fileIds)
+        {
+            try
+            {
+                await UniversalClient.DeleteFileAsync(fileId);
+            }
+            catch (Exception)
+            {
+                // Intentionally ignored: the file is only an input copy.
+            }
+        }
     }
 
     protected OpenAIRequest GenerateBaseAudioRequest(string? model, string endpoint, Method method)
@@ -342,31 +406,37 @@ public abstract class BaseActions(InvocationContext invocationContext, IFileMana
                 };
             }
 
-            if (message is ChatAudioMessageDto audioMessage)
+            if (message is ChatMediaMessageDto mediaMessage)
             {
-                var content = audioMessage.Content.Select(item => item switch
+                var mediaPart = new Dictionary<string, object>();
+                if (mediaMessage.Kind == MediaKind.Video)
                 {
-                    ChatAudioMessageTextContentDto text => new Dictionary<string, object>
-                    {
-                        ["type"] = "input_text",
-                        ["text"] = text.Text
-                    },
-                    ChatAudioMessageAudioContentDto audio => new Dictionary<string, object>
-                    {
-                        ["type"] = "input_audio",
-                        ["input_audio"] = new Dictionary<string, object>
-                        {
-                            ["format"] = audio.input_audio.Format,
-                            ["data"] = audio.input_audio.Data
-                        }
-                    },
-                    _ => throw new PluginMisconfigurationException("Unsupported audio message content type for Responses API")
-                }).Cast<object>().ToList();
+                    mediaPart["type"] = "input_video_reference";
+                    mediaPart["execution"] = "server";
+                    mediaPart["file_id"] = mediaMessage.FileId
+                        ?? throw new PluginApplicationException("The video file was not uploaded before the request.");
+                }
+                else
+                {
+                    mediaPart["type"] = "input_audio";
+                    if (mediaMessage.FileId != null)
+                        mediaPart["file_id"] = mediaMessage.FileId;
+                    else
+                        mediaPart["audio_url"] = FileHelper.GenerateBase64String(mediaMessage.MimeType, mediaMessage.Data);
+                }
 
                 return new Dictionary<string, object>
                 {
-                    ["role"] = audioMessage.Role,
-                    ["content"] = content
+                    ["role"] = mediaMessage.Role,
+                    ["content"] = new List<object>
+                    {
+                        mediaPart,
+                        new Dictionary<string, object>
+                        {
+                            ["type"] = "input_text",
+                            ["text"] = mediaMessage.Text
+                        }
+                    }
                 };
             }
 

@@ -14,6 +14,12 @@ public sealed class InMemoryFileManagementClient : IFileManagementClient
         return new FileReference { Name = name, ContentType = contentType! };
     }
 
+    public FileReference AddBytes(string name, byte[] content, string? contentType = null)
+    {
+        _files[name] = content;
+        return new FileReference { Name = name, ContentType = contentType! };
+    }
+
     public string Read(FileReference file) => Encoding.UTF8.GetString(_files[file.Name]);
 
     public Task<Stream> DownloadAsync(FileReference reference) =>

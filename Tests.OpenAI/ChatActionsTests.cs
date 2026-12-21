@@ -63,7 +63,7 @@ public class ChatActionsTests : TestBaseWithContext
     }
     
     [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
-    public async Task ChatMessageRequest_OpenAiWithAudioFile_ThrowsMisconfigException(InvocationContext context)
+    public async Task ChatMessageRequest_OpenAiWithAudioFileAndModelWithoutAudioSupport_ThrowsMisconfigException(InvocationContext context)
     {
         // Arrange
         var actions = new ChatActions(context, FileManagementClient);
@@ -87,7 +87,69 @@ public class ChatActionsTests : TestBaseWithContext
             actions.ChatMessageRequest(modelIdentifier, chatRequest, glossary));
 
         // Assert
-        Assert.Contains("use Audio actions", ex.Message);
+        Assert.Contains("does not support audio input", ex.Message);
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task ChatMessageRequest_OpenAiAstraWithAudioFile_ReturnsValidResponse(InvocationContext context)
+    {
+        // Arrange
+        var actions = new ChatActions(context, FileManagementClient);
+        var modelIdentifier = new TextChatModelIdentifier { ModelId = "gpt-6.3-astra" };
+        var chatRequest = new ChatRequest
+        {
+            Message = "Transcribe the audio file in one sentence.",
+            File = new[] { new FileReference { Name = "tts delorean.mp3", ContentType = "audio/mp3" } }
+        };
+
+        // Act
+        var result = await actions.ChatMessageRequest(modelIdentifier, chatRequest, new GlossaryRequest());
+
+        // Assert
+        PrintResult(result);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(result.Message));
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task ChatMessageRequest_OpenAiAstraWithVideoFile_ReturnsValidResponse(InvocationContext context)
+    {
+        // Arrange
+        var actions = new ChatActions(context, FileManagementClient);
+        var modelIdentifier = new TextChatModelIdentifier { ModelId = "gpt-6.3-astra" };
+        var chatRequest = new ChatRequest
+        {
+            Message = "Please describe this video.",
+            File = new[] { new FileReference { Name = "test-video.mp4", ContentType = "video/mp4" } }
+        };
+
+        // Act
+        var result = await actions.ChatMessageRequest(modelIdentifier, chatRequest, new GlossaryRequest());
+
+        // Assert
+        PrintResult(result);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(result.Message));
+    }
+
+    [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
+    public async Task ChatWithSystemMessageRequest_OpenAiAstraWithVideoFileAndWebSearch_ReturnsValidResponse(InvocationContext context)
+    {
+        // Arrange
+        var actions = new ChatActions(context, FileManagementClient);
+        var modelIdentifier = new TextChatModelIdentifier { ModelId = "gpt-6.3-astra" };
+        var chatRequest = new ChatRequestWithSystem
+        {
+            SystemPrompt = "You are a concise video analyst.",
+            Message = "Please describe this video.",
+            File = new[] { new FileReference { Name = "test-video.mp4", ContentType = "video/mp4" } },
+            EnableWebSearch = true
+        };
+
+        // Act
+        var result = await actions.ChatWithSystemMessageRequest(modelIdentifier, chatRequest, new GlossaryRequest());
+
+        // Assert
+        PrintResult(result);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(result.Message));
     }
 
     [TestMethod, ContextDataSource(ConnectionTypes.OpenAi)]
@@ -177,7 +239,7 @@ public class ChatActionsTests : TestBaseWithContext
         );
 
         // Assert
-        Assert.Contains("Azure OpenAI does not support chat actions with audio files", ex.Message);
+        Assert.Contains("not supported for Azure OpenAI connections", ex.Message);
     }
 
     [TestMethod, ContextDataSource(ConnectionTypes.AzureOpenAi)]

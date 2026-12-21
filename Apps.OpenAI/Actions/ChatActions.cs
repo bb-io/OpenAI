@@ -14,7 +14,10 @@ using Blackbird.Applications.Sdk.Common.Invocation;
 using Blackbird.Applications.Sdk.Utils.Extensions.Files;
 using Blackbird.Applications.SDK.Extensions.FileManagement.Interfaces;
 using Blackbird.Filters.Transformations;
+using Apps.OpenAI.Models;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -42,28 +45,40 @@ public class ChatActions(InvocationContext invocationContext, IFileManagementCli
         var citations = new List<UrlCitationDto>();
         var sources = new HashSet<string>();
         var counter = 0;
-        
-        while (counter < MaxCompletionRetries)
+
+        // Audio and video may have to be uploaded first. The upload is shared by all the continuation
+        // requests below and removed once they are done.
+        var uploadedFileIds = new List<string>();
+        try
         {
-            var response = await ExecuteApiRequestAsync(messages, modelIdentifier.ModelId, input);
-            completeMessage += response.Choices.First().Message.Content;
+            await PrepareMediaAsync(messages, modelIdentifier.ModelId, uploadedFileIds);
 
-            citations.AddRange(response.Citations);
-            foreach (var source in response.Sources)
+            while (counter < MaxCompletionRetries)
             {
-                sources.Add(source);
+                var response = await ExecuteApiRequestAsync(messages, modelIdentifier.ModelId, input);
+                completeMessage += response.Choices.First().Message.Content;
+
+                citations.AddRange(response.Citations);
+                foreach (var source in response.Sources)
+                {
+                    sources.Add(source);
+                }
+
+                usage += response.Usage;
+
+                if (response.Choices.First().FinishReason != "length")
+                {
+                    break;
+                }
+
+                messages.Add(new ChatMessageDto(MessageRoles.Assistant, response.Choices.First().Message.Content));
+                messages.Add(new ChatMessageDto(MessageRoles.User, "Continue your latest message, it was too long."));
+                counter += 1;
             }
-
-            usage += response.Usage;
-
-            if (response.Choices.First().FinishReason != "length")
-            {
-                break;
-            }
-
-            messages.Add(new ChatMessageDto(MessageRoles.Assistant, response.Choices.First().Message.Content));
-            messages.Add(new ChatMessageDto(MessageRoles.User, "Continue your latest message, it was too long."));
-            counter += 1;
+        }
+        finally
+        {
+            await DeleteUploadedFilesAsync(uploadedFileIds);
         }
 
         return new()
@@ -124,15 +139,18 @@ public class ChatActions(InvocationContext invocationContext, IFileManagementCli
         var files = input.File?.ToList();
         if (files != null && files.Count != 0)
         {
-            if (files.Any(x => x.IsAudio()))
+            if (files.Any(x => x.IsAudio() || x.IsVideo()))
             {
-                // The Completions API did support audio inputs, but the Responses API doesn't
-                throw new PluginMisconfigurationException(
-                    "OpenAI does not support audio files for chat endpoints. " +
-                    "Please use Audio actions for such files");
-            }
+                if (files.Count > 1)
+                {
+                    throw new PluginMisconfigurationException(
+                        "An audio or video file can only be sent on its own: provide a single audio or video file " +
+                        "and no other files.");
+                }
 
-            if (files.Count > 1)
+                messages.Add(await BuildMediaMessageAsync(files[0], input.Message));
+            }
+            else if (files.Count > 1)
             {
                 if (files.All(x => x.IsImage()))
                 {
@@ -170,27 +188,7 @@ public class ChatActions(InvocationContext invocationContext, IFileManagementCli
                 {
                     var fileStream = await FileManagementClient.DownloadAsync(file);
                     var fileBytes = await fileStream.GetByteData();
-                    var content = Encoding.UTF8.GetString(fileBytes);
-                    using var contentStream = content.ToStream();
-                    var loadResult = Transformation.Load(contentStream, file.Name, file.ContentType);
-                    var text = content;
-
-                    if (loadResult.Success)
-                    {
-                        var targetContentResult = loadResult.Value.Target();
-                        if (!targetContentResult.Success)
-                            throw new PluginMisconfigurationException(targetContentResult.Error);
-                        var targetContent = targetContentResult.Value;
-                        text = targetContent.GetPlaintext();
-                        if (string.IsNullOrWhiteSpace(text))
-                        {
-                            var sourceContentResult = loadResult.Value.Source();
-                            if (!sourceContentResult.Success)
-                                throw new PluginMisconfigurationException(sourceContentResult.Error);
-                            var sourceContent = sourceContentResult.Value;
-                            text = sourceContent.GetPlaintext();
-                        }
-                    }
+                    var text = ExtractTextFromFile(file, fileBytes);
 
                     messages.Add(new ChatMessageDto(MessageRoles.User, input.Message));
                     messages.Add(new ChatMessageDto(MessageRoles.User, $"File content:\r\n{text}"));
@@ -227,6 +225,65 @@ public class ChatActions(InvocationContext invocationContext, IFileManagementCli
 
         return messages;
     }
+
+    private async Task<ChatMediaMessageDto> BuildMediaMessageAsync(FileReference file, string message)
+    {
+        var kind = file.IsVideo() ? MediaKind.Video : MediaKind.Audio;
+
+        var fileStream = await FileManagementClient.DownloadAsync(file);
+        var fileBytes = await fileStream.GetByteData();
+        var mimeType = MediaInputValidator.ValidateAndGetMimeType(file, kind, fileBytes.Length);
+
+        return new ChatMediaMessageDto(MessageRoles.User, kind, file.Name, mimeType, fileBytes, message);
+    }
+
+    // Reads a file that is neither an image nor an OpenAI-supported document as text, using Blackbird Filters
+    // for localization formats. Binary content is never sent as text: it is only accepted when Filters can parse it.
+    private static string ExtractTextFromFile(FileReference file, byte[] fileBytes)
+    {
+        var isBinary = MediaInputValidator.LooksBinary(fileBytes);
+
+        try
+        {
+            var content = isBinary ? string.Empty : Encoding.UTF8.GetString(fileBytes);
+            using Stream contentStream = isBinary ? new MemoryStream(fileBytes) : content.ToStream();
+            var loadResult = Transformation.Load(contentStream, file.Name, file.ContentType);
+            var text = content;
+
+            if (loadResult.Success)
+            {
+                var targetContentResult = loadResult.Value.Target();
+                if (!targetContentResult.Success)
+                    throw new PluginMisconfigurationException(targetContentResult.Error);
+                var targetContent = targetContentResult.Value;
+                text = targetContent.GetPlaintext();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    var sourceContentResult = loadResult.Value.Source();
+                    if (!sourceContentResult.Success)
+                        throw new PluginMisconfigurationException(sourceContentResult.Error);
+                    var sourceContent = sourceContentResult.Value;
+                    text = sourceContent.GetPlaintext();
+                }
+            }
+            else if (isBinary)
+            {
+                throw UnsupportedBinaryFile(file);
+            }
+
+            return text;
+        }
+        catch (Exception ex) when (isBinary && ex is not PluginMisconfigurationException)
+        {
+            throw UnsupportedBinaryFile(file);
+        }
+    }
+
+    private static PluginMisconfigurationException UnsupportedBinaryFile(FileReference file)
+        => new($"The file '{file.Name}' (content type '{file.ContentType}') is not supported in chat. " +
+               "Supported files: images, audio (" + MediaInputValidator.AudioFormatsText + "), video (" +
+               MediaInputValidator.VideoFormatsText + "), documents that OpenAI accepts (such as PDF, Word, " +
+               "Excel, PowerPoint, text and code files) and localization formats supported by Blackbird.");
 
     private async Task<ChatImageMessageDto> BuildImageMessageAsync(IEnumerable<FileReference> files, string message)
     {
